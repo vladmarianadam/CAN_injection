@@ -1,4 +1,3 @@
-version: "3.3"
 services:
   eth:
     image: gitlab.cs.pub.ro:5050/reaact/automotive-comm-setup/eth

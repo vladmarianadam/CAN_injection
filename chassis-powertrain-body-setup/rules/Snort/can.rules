@@ -1,1 +1,1 @@
-alert udp any any -> any 4789 (msg:"CAN Injection Detected: ID 0x2A4"; content:"|A4 02|"; offset:0; depth:2; sid:1000001; rev:1;)
+alert udp any any -> any 4789 (msg:"CAN Injection Detected: ID 0x2A4"; content:"|A4 02|"; sid:1000001; rev:1;)
