@@ -80,8 +80,6 @@ sudo suricata -k none -i lo -S ./can.rules -l ./log3
 ZEEK
 
 sudo /opt/zeek/bin/zeek -i lo -C ./can_2.zeek 
-  git config --global user.email "you@example.com"
-  git config --global user.name "Your Name"
 
 
 alert udp any any -> any 4789 (msg:"CAN Injection Detected: ID 0x2A4"; content:"|A4 02|"; sid:1000001; rev:1;)
