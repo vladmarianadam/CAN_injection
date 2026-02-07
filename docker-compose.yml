@@ -1,9 +1,107 @@
+version: '3.8'
+
+# CAN IPS Testbed Docker Compose Configuration
+# This configuration sets up a complete CAN intrusion prevention system testbed
+#
+# Services:
+#   - ecu-simulator: Simulates vehicle ECU traffic on vcan0
+#   - attack-generator: Launches various CAN bus attacks
+#   - ips-gateway: Bridges vcan0->vcan1 with three-stage detection
+#   - data-collector: Logs all CAN traffic to CSV
+#
+# Prerequisites:
+#   1. Run setup_vcan.sh to create vcan0 and vcan1 interfaces
+#   2. Build images: docker-compose build
+#   3. Start: docker-compose up
+
 services:
-  eth:
-    image: gitlab.cs.pub.ro:5050/reaact/automotive-comm-setup/eth
+  # ECU Simulator - Generates realistic CAN traffic
+  ecu-simulator:
+    build:
+      context: ./ecu_simulator
+      dockerfile: Dockerfile
+    image: can-ips/ecu-simulator:latest
+    container_name: can-ecu-simulator
     network_mode: "host"
     privileged: true
-  can:
-    image: gitlab.cs.pub.ro:5050/reaact/automotive-comm-setup/can
+    volumes:
+      - ./common:/app/common:ro
+      - ./logs:/app/logs
+    command: >
+      python ecu_coordinator.py
+      --interface vcan0
+      --duration 300
+      --jitter 1.0
+    depends_on:
+      - ips-gateway
+    restart: unless-stopped
+
+  # Attack Generator - Idle by default, execute attacks via docker exec
+  attack-generator:
+    build:
+      context: ./attack_generator
+      dockerfile: Dockerfile
+    image: can-ips/attack-generator:latest
+    container_name: can-attack-generator
     network_mode: "host"
     privileged: true
+    volumes:
+      - ./common:/app/common:ro
+      - ./logs:/app/logs
+    # Keep container running; launch attacks with:
+    #   docker exec can-attack-generator python attack_runner.py --attack injection --duration 10
+    command: tail -f /dev/null
+    restart: unless-stopped
+
+  # IPS Gateway - Core intrusion prevention system
+  ips-gateway:
+    build:
+      context: ./ips_gateway
+      dockerfile: Dockerfile
+    image: can-ips/ips-gateway:latest
+    container_name: can-ips-gateway
+    network_mode: "host"
+    privileged: true
+    volumes:
+      - ./common:/app/common:ro
+      - ./logs:/app/logs
+      - ./ips_gateway/models/trained:/app/models/trained:ro
+    command: >
+      python gateway.py
+      --mode ips
+      --unsafe-interface vcan0
+      --safe-interface vcan1
+      --no-ml
+    restart: unless-stopped
+
+  # Data Collector - Logs all CAN traffic
+  data-collector:
+    build:
+      context: ./data_collector
+      dockerfile: Dockerfile
+    image: can-ips/data-collector:latest
+    container_name: can-data-collector
+    network_mode: "host"
+    privileged: true
+    volumes:
+      - ./logs:/app/logs
+    command: >
+      python collector.py
+      --interfaces vcan0 vcan1
+      --output /app/logs/can_traffic.csv
+      --duration 3600
+    restart: unless-stopped
+
+# Alternative configurations for different experiment modes:
+
+# IDS Mode (alert-only, no blocking):
+#   ips-gateway:
+#     command: python gateway.py --mode ids --unsafe-interface vcan0
+
+# With ML Detection (requires trained model):
+#   ips-gateway:
+#     command: python gateway.py --mode ips --unsafe-interface vcan0 --safe-interface vcan1
+
+# Single interface monitoring:
+#   data-collector:
+#     command: python collector.py --interfaces vcan0 --output /app/logs/vcan0_traffic.csv

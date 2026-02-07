@@ -1,0 +1,193 @@
+"""ML-Based Detector - Stage 3 detection using ONNX models.
+
+Supports:
+- LSTM Autoencoder (unsupervised anomaly detection)
+- Random Forest (supervised classification)
+"""
+import sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+import time
+import logging
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+try:
+    import onnxruntime as ort
+except ImportError:
+    ort = None
+
+import can
+from .base_detector import BaseDetector, DetectionResult
+from .feature_extractor import CANFeatureExtractor
+from common.config import CANConfig
+
+logger = logging.getLogger(__name__)
+
+
+class MLDetector(BaseDetector):
+    """Stage 3: ML-based anomaly detection using ONNX Runtime.
+
+    Uses pre-trained models for inference:
+    - LSTM Autoencoder: Reconstruction error-based anomaly detection
+    - Random Forest: Binary classification (normal/attack)
+
+    Runs inference periodically to reduce computational overhead.
+    """
+
+    def __init__(self, config: CANConfig):
+        """Initialize ML detector.
+
+        Args:
+            config: CANConfig with model path and thresholds
+
+        Raises:
+            ImportError: If onnxruntime is not installed
+            FileNotFoundError: If model file doesn't exist
+        """
+        super().__init__(name="ml")
+        self.config = config
+
+        if ort is None:
+            raise ImportError("onnxruntime not installed. "
+                            "Run: pip install onnxruntime")
+
+        self.extractor = CANFeatureExtractor(window_size=config.window_size)
+        self.frame_count = 0
+        self.inference_interval = config.window_size  # Infer every N frames
+
+        # Load ONNX model
+        model_path = Path(config.ml_model_path)
+        if not model_path.exists():
+            raise FileNotFoundError(f"Model not found: {model_path}")
+
+        logger.info(f"Loading ML model from {model_path}")
+        self.session = ort.InferenceSession(str(model_path))
+
+        # Get input/output names
+        self.input_name = self.session.get_inputs()[0].name
+        self.output_name = self.session.get_outputs()[0].name
+
+        # Load normalization parameters
+        params_path = str(model_path).replace('.onnx', '_params.npz')
+        if Path(params_path).exists():
+            params = np.load(params_path)
+            self.mean = params['mean']
+            self.std = params['std']
+            self.threshold = float(params['threshold'])
+            logger.info(f"Loaded normalization params, threshold={self.threshold}")
+        else:
+            # Use defaults if no params file
+            logger.warning("No normalization params found, using defaults")
+            self.mean = np.zeros(CANFeatureExtractor.FEATURE_DIM)
+            self.std = np.ones(CANFeatureExtractor.FEATURE_DIM)
+            self.threshold = config.anomaly_threshold
+
+    def check(self, msg: can.Message) -> DetectionResult:
+        """Check message using ML model.
+
+        Args:
+            msg: CAN message to check
+
+        Returns:
+            DetectionResult with ML anomaly detection
+        """
+        self._check_count += 1
+        arb_id = msg.arbitration_id
+
+        # Add message to feature extractor
+        self.extractor.add_message(arb_id, bytes(msg.data), time.time())
+        self.frame_count += 1
+
+        # Only run inference periodically (ML is expensive)
+        if self.frame_count % self.inference_interval != 0:
+            return DetectionResult(detector_name=self._name)
+
+        # Extract features
+        features = self.extractor.extract_features(arb_id)
+        if features is None or np.all(features == 0):
+            return DetectionResult(detector_name=self._name)
+
+        # Normalize features
+        features_norm = (features - self.mean) / (self.std + 1e-8)
+
+        # Reshape for model (batch, seq_len, features)
+        # For autoencoder: single sequence
+        input_data = features_norm.reshape(1, 1, -1).astype(np.float32)
+
+        try:
+            # Run inference
+            output = self.session.run(
+                [self.output_name],
+                {self.input_name: input_data}
+            )[0]
+
+            # Calculate reconstruction error (for autoencoder)
+            reconstruction_error = float(np.mean((input_data - output) ** 2))
+
+            if reconstruction_error > self.threshold:
+                self._alert_count += 1
+                confidence = min(reconstruction_error / self.threshold, 1.0)
+
+                return DetectionResult(
+                    alert=f"ML_ANOMALY: ID 0x{arb_id:03X} "
+                          f"error={reconstruction_error:.4f} "
+                          f"(threshold={self.threshold:.4f})",
+                    block=False,  # ML alerts only, human review needed
+                    confidence=confidence,
+                    detector_name=self._name
+                )
+
+        except Exception as e:
+            logger.warning(f"ML inference failed: {e}")
+
+        return DetectionResult(detector_name=self._name)
+
+    @property
+    def model_loaded(self) -> bool:
+        """Check if model is loaded and ready."""
+        return self.session is not None
+
+
+class MLDetectorDummy(BaseDetector):
+    """Dummy ML detector for when no model is available.
+
+    Always returns clean results - used as placeholder.
+    """
+
+    def __init__(self):
+        super().__init__(name="ml_dummy")
+
+    def check(self, msg: can.Message) -> DetectionResult:
+        """Always return clean result.
+
+        Args:
+            msg: CAN message (ignored)
+
+        Returns:
+            Empty DetectionResult
+        """
+        self._check_count += 1
+        return DetectionResult(detector_name=self._name)
+
+
+def create_ml_detector(config: CANConfig) -> BaseDetector:
+    """Factory function to create ML detector.
+
+    Attempts to create a real MLDetector, falls back to dummy if that fails.
+
+    Args:
+        config: CANConfig with model settings
+
+    Returns:
+        MLDetector or MLDetectorDummy
+    """
+    try:
+        return MLDetector(config)
+    except (ImportError, FileNotFoundError) as e:
+        logger.warning(f"ML detector not available: {e}")
+        logger.info("Using dummy ML detector (no ML-based detection)")
+        return MLDetectorDummy()

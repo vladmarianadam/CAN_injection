@@ -1,39 +1,245 @@
-# README
+# CAN Bus Intrusion Prevention System (IPS) Testbed
 
-This docker image contains the [can-utils package](https://github.com/linux-can/can-utils).
+A comprehensive framework for developing and evaluating CAN bus intrusion prevention systems with signature-based, behavioral, and ML-based detection.
 
-To be able to use/run it, the following steps should be followed:
-1. The host exposes the virtual interface vcan0. To create a virtual can port **on the host**:
-    * sudo modprobe vcan
-        * For the following error when enabling vcan module, we found a fix by installing the required extra kernel modules with `sudo apt install linux-modules-extra-$(uname -r)`
-            > modprobe: FATAL: Module vcan not found in directory /lib/modules/5.4.0-105-generic
-    * sudo ip link add dev vcan0 type vcan
-    * sudo ip link set up vcan0
-2. Generate access token
-    * go to [Access Tokens page](https://gitlab.cs.pub.ro/-/profile/personal_access_tokens)
-    * add token name
-    * select read_registry and write_registry
-    * create token
-    * save the token to a file, as it is visible only once
-3. Login
-    * docker login gitlab.cs.pub.ro:5050 -p "INSERT_ACCESS_TOKEN"
-4. Run the setup using Docker Compose
-    * docker-compose up
-5. Generate CAN or Ethernet traffic from the containers
-    * docker exec \<can-container-name\> cangen vcan0
-    * docker exec \<eth-container-name\> trafgen --dev \<eth-if\> --conf trafgen.cfg
-6. View the CAN or Ethernet traffic **on the host**
-    * candump vcan0
-    * tcpdump -i \<eth-if\>
+## Architecture
 
-Or you can use the Makefile. Steps 1-3 remain the same and then:
-* Run the setup
-    * make run
-* Generate traffic as mentioned in the previous section
-* Scan the traffic **on the host**
-* Stop the containers and delete the images
-    * make clean
+```
+┌─────────────────────────────────────────────────────────────┐
+│                     HOST MACHINE                            │
+│                                                             │
+│   ┌──────────┐         ┌──────────────┐      ┌──────────┐  │
+│   │  vcan0   │◄───────►│  IPS GATEWAY │◄────►│  vcan1   │  │
+│   │(unsafe)  │  recv   │  (Container) │ send │ (safe)   │  │
+│   └────▲─────┘         │              │      └────▲─────┘  │
+│        │               │ ┌──────────┐ │           │        │
+│        │               │ │ Stage 1: │ │           │        │
+│        │               │ │ Rules    │ │           │        │
+│        │               │ ├──────────┤ │           │        │
+│        │               │ │ Stage 2: │ │           │        │
+│        │               │ │ Stats    │ │           │        │
+│        │               │ ├──────────┤ │           │        │
+│        │               │ │ Stage 3: │ │           │        │
+│        │               │ │ ML Model │ │           │        │
+│        │               │ └──────────┘ │           │        │
+│   ┌────┴─────┐    ┌──────────────┐     ┌─────────┴──────┐ │
+│   │ ATTACKER │    │   DATA       │     │  ECU           │ │
+│   │(Container)│    │  COLLECTOR   │     │  SIMULATOR     │ │
+│   │ 6 attack │    │  candump     │     │  Chassis       │ │
+│   │ types    │    │  metrics     │     │  Powertrain    │ │
+│   └──────────┘    └──────────────┘     │  Body          │ │
+│                                        └────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
 
-Useful links:
-* https://www.lagerdata.com/articles/forwarding-can-bus-traffic-to-a-docker-container-using-vxcan-on-raspberry-pi
-* https://stackoverflow.com/questions/21022749/how-to-create-virtual-can-port-on-linux-c
+## Features
+
+### Detection Stages
+1. **Rule-Based (Stage 1)**: Microsecond latency
+   - Whitelist/blacklist filtering
+   - UDS diagnostic blocking
+   - Payload signature matching
+
+2. **Statistical (Stage 2)**: Sub-millisecond latency
+   - Rate limiting per CAN ID
+   - Entropy analysis (fuzzing detection)
+   - Hamming distance (masquerade detection)
+   - Inter-arrival time anomaly detection
+
+3. **ML-Based (Stage 3)**: Optional
+   - LSTM Autoencoder for anomaly detection
+   - Random Forest classification
+   - ONNX Runtime for efficient inference
+
+### Attack Types
+- **Injection**: High-frequency message injection
+- **DoS**: Bus flooding with priority ID
+- **Fuzzing**: Random IDs and payloads
+- **Replay**: Record and replay traffic
+- **Diagnostic**: UDS service exploitation
+- **Masquerade**: ECU impersonation with drift
+
+### ECU Simulation
+- 46 unique CAN message types
+- Three vehicle domains (Chassis, Powertrain, Body)
+- Realistic timing with configurable jitter
+
+## Quick Start
+
+### Prerequisites
+- Linux with SocketCAN support
+- Docker and Docker Compose
+- Python 3.11+
+
+### Setup
+
+1. **Create virtual CAN interfaces:**
+```bash
+bash setup_vcan.sh
+```
+
+2. **Build Docker images:**
+```bash
+docker-compose -f docker-compose.yml build
+```
+
+3. **Start the testbed:**
+```bash
+docker-compose -f docker-compose.yml up -d
+```
+
+4. **Run an attack:**
+```bash
+# Injection attack
+docker exec can-attack-generator python attack_runner.py --attack injection --duration 10
+
+# All attacks
+docker exec can-attack-generator python attack_runner.py --attack all --duration 5
+```
+
+5. **Monitor the IPS:**
+```bash
+docker logs -f can-ips-gateway
+```
+
+### Using the Makefile
+
+```bash
+make setup           # Create vcan interfaces
+make build           # Build Docker images
+make run             # Start all services
+make attack-injection # Run injection attack
+make attack-all      # Run all attacks
+make logs            # View IPS logs
+make clean           # Stop and clean up
+```
+
+## Project Structure
+
+```
+can-ips/
+├── common/                    # Shared utilities
+│   ├── can_id_sheet.py        # CAN frame definitions
+│   ├── config.py              # Centralized configuration
+│   └── can_logger.py          # Logging utilities
+│
+├── ecu_simulator/             # ECU traffic generator
+│   ├── ecu_coordinator.py     # Multi-process orchestrator
+│   └── ecu_process.py         # Individual ECU simulation
+│
+├── attack_generator/          # Attack implementations
+│   ├── attack_runner.py       # CLI for launching attacks
+│   └── attacks/
+│       ├── injection_attack.py
+│       ├── dos_attack.py
+│       ├── fuzzing_attack.py
+│       ├── replay_attack.py
+│       ├── diagnostic_attack.py
+│       └── masquerade_attack.py
+│
+├── ips_gateway/               # Intrusion Prevention System
+│   ├── gateway.py             # Main gateway process
+│   ├── detectors/
+│   │   ├── rule_based.py      # Stage 1: signature detection
+│   │   ├── statistical.py     # Stage 2: behavioral detection
+│   │   └── ml_detector.py     # Stage 3: ML-based detection
+│   └── models/
+│       ├── train_lstm_ae.py   # LSTM autoencoder training
+│       └── train_random_forest.py
+│
+├── data_collector/            # Traffic logging
+│   ├── collector.py           # CAN traffic to CSV
+│   └── metrics_exporter.py    # Resource usage tracking
+│
+├── traditional_ids/           # Snort/Suricata/Zeek configs
+│
+├── analysis/                  # Experiment analysis
+│   └── scripts/
+│       ├── run_experiment.py
+│       └── statistical_tests.py
+│
+├── setup_vcan.sh              # Virtual CAN setup script
+├── docker-compose.yml     # Docker orchestration
+└── Makefile               # Build automation
+```
+
+## Configuration
+
+Edit `common/config.py` to customize:
+
+```python
+@dataclass
+class CANConfig:
+    unsafe_interface: str = "vcan0"
+    safe_interface: str = "vcan1"
+    max_rate_per_id_hz: float = 200.0
+    entropy_threshold: float = 2.8
+    # ... more options
+```
+
+## Running Experiments
+
+### Single Attack Test
+```bash
+python analysis/scripts/run_experiment.py --attack injection --trials 5
+```
+
+### Full Experiment Suite
+```bash
+python analysis/scripts/run_experiment.py --attack all --trials 30
+```
+
+### Generate Analysis Report
+```bash
+python analysis/scripts/statistical_tests.py --logs-dir logs/trials
+```
+
+## ML Model Training
+
+### Collect Normal Traffic
+```bash
+docker exec can-data-collector python collector.py --output /app/logs/normal.csv --duration 300
+```
+
+### Train LSTM Autoencoder
+```bash
+python ips_gateway/models/train_lstm_ae.py --input logs/normal.csv --output models/trained/lstm_ae.onnx
+```
+
+### Train Random Forest (requires attack samples)
+```bash
+python ips_gateway/models/train_random_forest.py --normal logs/normal.csv --attack logs/attack.csv
+```
+
+## Modes of Operation
+
+### IPS Mode (Default)
+Blocks malicious frames, only forwards clean traffic:
+```bash
+python ips_gateway/gateway.py --mode ips
+```
+
+### IDS Mode
+Alert only, forwards all traffic:
+```bash
+python ips_gateway/gateway.py --mode ids
+```
+
+## API
+
+### Attack Runner
+```bash
+python attack_runner.py --attack <type> --duration <secs> --interface <iface>
+# Types: injection, dos, fuzzing, replay, diagnostic, masquerade, all
+```
+
+### IPS Gateway
+```bash
+python gateway.py --mode <ips|ids> --unsafe-interface <iface> --safe-interface <iface>
+```
+
+### Data Collector
+```bash
+python collector.py --interfaces <iface1> <iface2> --output <path.csv> --duration <secs>
+```
+

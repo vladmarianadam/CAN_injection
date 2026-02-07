@@ -1,19 +1,123 @@
+# CAN IPS Testbed Makefile
+#
+# Usage:
+#   make setup    - Create virtual CAN interfaces
+#   make build    - Build all Docker images
+#   make run      - Start the testbed
+#   make attack   - Run a quick injection attack
+#   make clean    - Stop and remove containers
+
+.PHONY: setup build run stop clean attack-injection attack-dos attack-fuzzing attack-all logs help
+
+# Default target
+help:
+	@echo "CAN IPS Testbed - Available targets:"
+	@echo "  setup           - Create vcan0 and vcan1 interfaces"
+	@echo "  build           - Build all Docker images"
+	@echo "  run             - Start all services"
+	@echo "  run-ids         - Start in IDS mode (alert only)"
+	@echo "  stop            - Stop all services"
+	@echo "  clean           - Stop and remove containers/images"
+	@echo ""
+	@echo "Attack targets:"
+	@echo "  attack-injection - Run injection attack (5s)"
+	@echo "  attack-dos       - Run DoS attack (5s)"
+	@echo "  attack-fuzzing   - Run fuzzing attack (5s)"
+	@echo "  attack-all       - Run all attacks sequentially"
+	@echo ""
+	@echo "Utility targets:"
+	@echo "  logs            - View IPS gateway logs"
+	@echo "  stats           - Show container stats"
+	@echo "  candump         - Monitor vcan1 (safe side)"
+
+# Host setup
+setup:
+	@echo "Setting up virtual CAN interfaces..."
+	@bash setup_vcan.sh
+
+# Build Docker images
+build:
+	docker-compose build
+
+# Run services
+run:
+	@echo "Starting CAN IPS Testbed..."
+	docker-compose up -d
+
+run-ids:
+	@echo "Starting in IDS mode (alert only)..."
+	docker-compose run -d ips-gateway \
+		python gateway.py --mode ids --unsafe-interface vcan0
+
+# Stop services
+stop:
+	docker-compose stop
+
+# Clean up
+clean:
+	docker-compose down --rmi local
+	rm -rf logs/*.csv logs/*.json logs/*.log
+
+# Attack targets
+attack-injection:
+	@echo "Running injection attack..."
+	docker exec can-attack-generator python attack_runner.py \
+		--attack injection --duration 5 --interface vcan0
+
+attack-dos:
+	@echo "Running DoS attack..."
+	docker exec can-attack-generator python attack_runner.py \
+		--attack dos --duration 5 --interface vcan0
+
+attack-fuzzing:
+	@echo "Running fuzzing attack..."
+	docker exec can-attack-generator python attack_runner.py \
+		--attack fuzzing --duration 5 --interface vcan0
+
+attack-replay:
+	@echo "Running replay attack..."
+	docker exec can-attack-generator python attack_runner.py \
+		--attack replay --duration 5 --interface vcan0
+
+attack-diagnostic:
+	@echo "Running diagnostic attack..."
+	docker exec can-attack-generator python attack_runner.py \
+		--attack diagnostic --duration 5 --interface vcan0
+
+attack-masquerade:
+	@echo "Running masquerade attack..."
+	docker exec can-attack-generator python attack_runner.py \
+		--attack masquerade --duration 5 --interface vcan0
+
+attack-all:
+	@echo "Running all attacks sequentially..."
+	docker exec can-attack-generator python attack_runner.py \
+		--attack all --duration 5 --interface vcan0
+
+# Utility targets
+logs:
+	docker logs -f can-ips-gateway
+
+stats:
+	docker stats can-ecu-simulator can-attack-generator can-ips-gateway can-data-collector
+
+candump:
+	@echo "Monitoring vcan1 (safe side)..."
+	candump vcan1
+
+candump-unsafe:
+	@echo "Monitoring vcan0 (unsafe side)..."
+	candump vcan0
+
+# Legacy compatibility
 registry=gitlab.cs.pub.ro:5050/reaact/automotive-comm-setup
-img_name=can-container
 eth_image="${registry}/eth"
 can_image="${registry}/can"
 
-build:
-    docker image build -f eth.Dockerfile -t ${eth_image} .
-    docker image build -f can.Dockerfile -t ${can_image} .
+build-legacy:
+	docker image build -f eth.Dockerfile -t ${eth_image} .
+	docker image build -f can.Dockerfile -t ${can_image} .
 
-run:
-    docker-compose up
-
-push:
-    docker push ${eth_image}
-    docker push ${can_image}
-
-clean:
-    docker-compose down --rmi local
-
+push-legacy:
+	docker push ${eth_image}
+	docker push ${can_image}
