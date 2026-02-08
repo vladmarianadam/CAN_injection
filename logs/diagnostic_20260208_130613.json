@@ -1,0 +1,15 @@
+{
+  "attack_type": "diagnostic",
+  "start_time": 1770555967.789394,
+  "end_time": 1770555973.1685243,
+  "duration_s": 5.3791303634643555,
+  "frames_injected": 169,
+  "injected_ids": [
+    "0x7DF",
+    "0x7E0",
+    "0x7E1",
+    "0x7E2",
+    "0x7E3"
+  ],
+  "description": "UDS diagnostic attack: 169 requests for services ['0x10', '0x11', '0x27', '0x22', '0x34']"
+}

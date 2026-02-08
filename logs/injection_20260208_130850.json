@@ -1,0 +1,11 @@
+{
+  "attack_type": "injection",
+  "start_time": 1770556125.97976,
+  "end_time": 1770556130.9798508,
+  "duration_s": 5.000090837478638,
+  "frames_injected": 250,
+  "injected_ids": [
+    "0x2A4"
+  ],
+  "description": "Injected ID 0x2A4 at 50 Hz for 5.0s"
+}

@@ -1,5 +1,3 @@
-version: '3.8'
-
 # CAN IPS Testbed Docker Compose Configuration
 # This configuration sets up a complete CAN intrusion prevention system testbed
 #

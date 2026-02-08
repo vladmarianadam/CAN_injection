@@ -3,4 +3,5 @@
 .claude/
 .vscode/
 plan.md
-
+venv/
+logs/can_traffic.csv
