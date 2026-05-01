@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
+from collections import deque
 
 try:
     import onnxruntime as ort
@@ -71,6 +72,10 @@ class MLDetector(BaseDetector):
         self.input_name = self.session.get_inputs()[0].name
         self.output_name = self.session.get_outputs()[0].name
 
+        # Rolling buffer of feature vectors – one per inference cycle.
+        # Filled up to window_size before the first ONNX call.
+        self.feature_history: deque = deque(maxlen=config.window_size)
+
         # Load normalization parameters
         params_path = str(model_path).replace('.onnx', '_params.npz')
         if Path(params_path).exists():
@@ -111,12 +116,18 @@ class MLDetector(BaseDetector):
         if features is None or np.all(features == 0):
             return DetectionResult(detector_name=self._name)
 
-        # Normalize features
+        # Normalize and accumulate into the rolling window
         features_norm = (features - self.mean) / (self.std + 1e-8)
+        self.feature_history.append(features_norm)
 
-        # Reshape for model (batch, seq_len, features)
-        # For autoencoder: single sequence
-        input_data = features_norm.reshape(1, 1, -1).astype(np.float32)
+        # Wait until we have a full window before running inference
+        if len(self.feature_history) < self.config.window_size:
+            return DetectionResult(detector_name=self._name)
+
+        # Build (1, window_size, feature_dim) tensor that matches training shape
+        input_data = np.array(self.feature_history, dtype=np.float32).reshape(
+            1, self.config.window_size, -1
+        )
 
         try:
             # Run inference
@@ -125,7 +136,7 @@ class MLDetector(BaseDetector):
                 {self.input_name: input_data}
             )[0]
 
-            # Calculate reconstruction error (for autoencoder)
+            # Reconstruction error – high value means anomaly
             reconstruction_error = float(np.mean((input_data - output) ** 2))
 
             if reconstruction_error > self.threshold:
@@ -136,7 +147,7 @@ class MLDetector(BaseDetector):
                     alert=f"ML_ANOMALY: ID 0x{arb_id:03X} "
                           f"error={reconstruction_error:.4f} "
                           f"(threshold={self.threshold:.4f})",
-                    block=False,  # ML alerts only, human review needed
+                    block=True,
                     confidence=confidence,
                     detector_name=self._name
                 )

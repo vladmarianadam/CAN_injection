@@ -1,0 +1,11 @@
+{
+  "attack_type": "dos",
+  "start_time": 1777637770.8231616,
+  "end_time": 1777637775.8235106,
+  "duration_s": 5.000349044799805,
+  "frames_injected": 11656,
+  "injected_ids": [
+    "0x000"
+  ],
+  "description": "DoS flood with ID 0x000, 11656 frames (2331 fps)"
+}

@@ -69,7 +69,6 @@ services:
       --mode ips
       --unsafe-interface vcan0
       --safe-interface vcan1
-      --no-ml
     restart: unless-stopped
 
   # Data Collector - Logs all CAN traffic

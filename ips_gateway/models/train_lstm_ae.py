@@ -10,7 +10,10 @@ High reconstruction error indicates anomalous traffic.
 """
 import sys
 import os
+# Project root (for common/*)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+# ips_gateway dir (for detectors/*) – needed when running inside Docker where /app == ips_gateway/
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import argparse
 import logging
@@ -75,85 +78,71 @@ class LSTMAutoencoder(nn.Module):
         return dec_out
 
 
-def extract_features_from_row(row, feature_dim: int = 16) -> np.ndarray:
-    """Extract features from a single CSV row.
+def prepare_data(csv_path: str, window_size: int = 20) -> np.ndarray:
+    """Load CAN CSV and create feature sequences using the same extractor as runtime.
+
+    Mirrors what MLDetector does: every window_size frames, extract per-ID
+    features via CANFeatureExtractor and add the vector to a history buffer.
+    Once the buffer holds window_size vectors, emit a training sequence.
 
     Args:
-        row: DataFrame row with arbitration_id, data_hex, timestamp
-        feature_dim: Output feature dimension
+        csv_path: Path to CSV file with timestamp, arbitration_id, data_hex
+        window_size: Must match CANConfig.window_size (default 20)
 
     Returns:
-        Feature vector
+        Array of shape (num_sequences, window_size, FEATURE_DIM)
     """
-    # Parse data
-    if isinstance(row['arbitration_id'], str):
-        arb_id = int(row['arbitration_id'], 16)
-    else:
-        arb_id = int(row['arbitration_id'])
+    import importlib.util
+    _fe_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "detectors", "feature_extractor.py"
+    )
+    _spec = importlib.util.spec_from_file_location("feature_extractor", _fe_path)
+    _mod = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    CANFeatureExtractor = _mod.CANFeatureExtractor
 
-    data = bytes.fromhex(row['data_hex'])
-    timestamp = float(row['timestamp'])
-
-    # Basic features
-    byte_vals = list(data) + [0] * (8 - len(data))  # Pad to 8
-
-    # Entropy
-    counts = np.bincount(np.array(byte_vals, dtype=np.int32), minlength=256)
-    probs = counts[counts > 0] / len(byte_vals)
-    entropy = -np.sum(probs * np.log2(probs + 1e-10))
-
-    features = np.array([
-        arb_id / 2047.0,  # Normalized ID
-        len(data) / 8.0,   # Normalized DLC
-        entropy / 8.0,     # Normalized entropy
-        *[b / 255.0 for b in byte_vals],  # 8 normalized bytes
-        np.std(byte_vals) / 128.0,  # Normalized std
-        np.sum(byte_vals) / 2040.0,  # Normalized sum
-        (timestamp % 1.0),  # Sub-second timing
-        0.0,  # Placeholder for padding
-    ], dtype=np.float32)
-
-    return features[:feature_dim]
-
-
-def prepare_data(csv_path: str, window_size: int = 20,
-                 feature_dim: int = 16) -> np.ndarray:
-    """Load CAN CSV and create feature sequences.
-
-    Args:
-        csv_path: Path to CSV file
-        window_size: Sequence length for LSTM
-        feature_dim: Feature vector dimension
-
-    Returns:
-        Array of shape (num_sequences, window_size, feature_dim)
-    """
     logger.info(f"Loading data from {csv_path}")
     df = pd.read_csv(csv_path)
 
-    # Expected columns: timestamp, arbitration_id, data_hex
     required_cols = ['timestamp', 'arbitration_id', 'data_hex']
     for col in required_cols:
         if col not in df.columns:
             raise ValueError(f"Missing required column: {col}")
 
-    # Extract features for each row
-    features_list = []
+    extractor = CANFeatureExtractor(window_size=window_size)
+    feature_history = []  # one vector per inference cycle
+
+    frame_count = 0
     for _, row in df.iterrows():
         try:
-            features = extract_features_from_row(row, feature_dim)
-            features_list.append(features)
+            arb_id = (int(row['arbitration_id'], 16)
+                      if isinstance(row['arbitration_id'], str)
+                      else int(row['arbitration_id']))
+            data = bytes.fromhex(str(row['data_hex']))
+            timestamp = float(row['timestamp'])
         except Exception as e:
-            logger.warning(f"Failed to process row: {e}")
+            logger.warning(f"Skipping malformed row: {e}")
             continue
 
-    logger.info(f"Extracted {len(features_list)} feature vectors")
+        extractor.add_message(arb_id, data, timestamp)
+        frame_count += 1
 
-    # Create sliding windows
+        # Same trigger as MLDetector.check()
+        if frame_count % window_size != 0:
+            continue
+
+        features = extractor.extract_features(arb_id)
+        if features is None or np.all(features == 0):
+            continue
+        feature_history.append(features)
+
+    logger.info(f"Extracted {len(feature_history)} feature vectors")
+
+    # Sliding windows over the feature-vector timeline
     sequences = []
-    for i in range(len(features_list) - window_size):
-        seq = features_list[i:i+window_size]
-        sequences.append(seq)
+    for i in range(len(feature_history) - window_size):
+        sequences.append(feature_history[i:i + window_size])
 
     logger.info(f"Created {len(sequences)} sequences")
     return np.array(sequences, dtype=np.float32)

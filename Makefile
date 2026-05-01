@@ -7,7 +7,8 @@
 #   make attack   - Run a quick injection attack
 #   make clean    - Stop and remove containers
 
-.PHONY: setup build run stop clean attack-injection attack-dos attack-fuzzing attack-all logs help
+.PHONY: setup build run stop clean attack-injection attack-dos attack-fuzzing attack-all logs help \
+        generate-data train-model train
 
 # Default target
 help:
@@ -108,6 +109,31 @@ candump:
 candump-unsafe:
 	@echo "Monitoring vcan0 (unsafe side)..."
 	candump vcan0
+
+# ML model training
+generate-data:
+	@echo "Generating synthetic normal CAN traffic for training..."
+	python3 analysis/scripts/generate_training_data.py \
+		--duration 120 \
+		--output logs/normal_traffic.csv
+
+train-model:
+	@echo "Training LSTM Autoencoder (this may take a few minutes)..."
+	docker run --rm \
+		-v "$(CURDIR)/logs:/logs" \
+		-v "$(CURDIR)/ips_gateway:/app" \
+		-v "$(CURDIR)/common:/app/common" \
+		python:3.11-slim \
+		bash -c "pip install torch numpy pandas onnxruntime onnxscript --quiet && \
+		         python /app/models/train_lstm_ae.py \
+		           --input /logs/normal_traffic.csv \
+		           --output /app/models/trained/lstm_ae.onnx \
+		           --epochs 50 --window 20"
+	@echo "Model saved to ips_gateway/models/trained/lstm_ae.onnx"
+
+train: generate-data train-model
+	@echo "Training complete. Restart ips-gateway to activate ML detection:"
+	@echo "  make stop && make run"
 
 # Legacy compatibility
 registry=gitlab.cs.pub.ro:5050/reaact/automotive-comm-setup

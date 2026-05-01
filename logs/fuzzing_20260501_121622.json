@@ -1,0 +1,30 @@
+{
+  "attack_type": "fuzzing",
+  "start_time": 1777637777.8257349,
+  "end_time": 1777637782.8265464,
+  "duration_s": 5.000811576843262,
+  "frames_injected": 2284,
+  "injected_ids": [
+    "0x001",
+    "0x002",
+    "0x003",
+    "0x004",
+    "0x008",
+    "0x009",
+    "0x00A",
+    "0x00B",
+    "0x00D",
+    "0x00E",
+    "0x00F",
+    "0x010",
+    "0x011",
+    "0x012",
+    "0x014",
+    "0x015",
+    "0x016",
+    "0x017",
+    "0x01E",
+    "0x020"
+  ],
+  "description": "Fuzzed 2284 frames, 1365 unique IDs in range 0x000-0x7FF"
+}
