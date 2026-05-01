@@ -1,0 +1,17 @@
+2026-05-01 17:49:39,665 [IPS] INFO: ============================================================
+2026-05-01 17:49:39,665 [IPS] INFO: Starting IPS Gateway in IDS mode
+2026-05-01 17:49:39,665 [IPS] INFO:   Receiving from: vcan0
+2026-05-01 17:49:39,666 [IPS] INFO:   Detection stages: 2
+2026-05-01 17:49:39,666 [IPS] INFO:     - rule_based
+2026-05-01 17:49:39,666 [IPS] INFO:     - statistical
+2026-05-01 17:49:39,666 [IPS] INFO: ============================================================
+2026-05-01 17:49:39,669 [IPS] INFO: Created a socket
+2026-05-01 17:49:49,673 [IPS] INFO: Stats: recv=17760 fwd=17760 blocked=0 (0.0%) rate=1775 fps
+2026-05-01 17:49:59,674 [IPS] INFO: Stats: recv=35520 fwd=35520 blocked=0 (0.0%) rate=1776 fps
+2026-05-01 17:50:09,674 [IPS] INFO: Stats: recv=53280 fwd=53280 blocked=0 (0.0%) rate=1776 fps
+2026-05-01 17:50:19,675 [IPS] INFO: Stats: recv=71048 fwd=71048 blocked=0 (0.0%) rate=1776 fps
+2026-05-01 17:50:29,676 [IPS] INFO: Stats: recv=88810 fwd=88810 blocked=0 (0.0%) rate=1776 fps
+2026-05-01 17:50:35,803 [IPS] WARNING: ALERT: IAT_ANOMALY: ID 0x08D z=4.2 (threshold=4.0) | ID=0x08D Data=008d363737020000
+2026-05-01 17:50:35,803 [IPS] WARNING: ALERT: IAT_ANOMALY: ID 0x0A2 z=4.0 (threshold=4.0) | ID=0x0A2 Data=00a23637ceee0000
+2026-05-01 17:50:39,677 [IPS] INFO: Stats: recv=106571 fwd=106571 blocked=0 (0.0%) rate=1776 fps
+2026-05-01 17:50:49,677 [IPS] INFO: Stats: recv=124334 fwd=124334 blocked=0 (0.0%) rate=1776 fps

@@ -5,3 +5,4 @@
 plan.md
 venv/
 logs/can_traffic.csv
+ips_gateway/detectors/__pycache__/*

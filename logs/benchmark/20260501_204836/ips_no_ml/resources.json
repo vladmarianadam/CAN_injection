@@ -1,0 +1,189 @@
+[
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "25.84%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "38.52MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "29.07%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "38.52MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "27.01%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "38.04MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "24.62%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "38.04MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "26.92%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "38.04MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "26.37%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "38.04MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "26.99%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "38.04MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "25.71%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "38.04MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "27.79%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "38.04MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "26.89%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "38.04MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "25.95%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "37.71MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "26.68%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "37.71MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "26.55%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "37.71MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "25.72%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "37.58MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "28.93%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "37.36MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "27.11%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "37.36MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  },
+  {
+    "BlockIO": "0B / 102kB",
+    "CPUPerc": "26.50%",
+    "Container": "can-ips-bench-gw",
+    "ID": "56f24f5a7b51",
+    "MemPerc": "0.12%",
+    "MemUsage": "37.36MiB / 31.05GiB",
+    "Name": "can-ips-bench-gw",
+    "NetIO": "0B / 0B",
+    "PIDs": "29"
+  }
+]
