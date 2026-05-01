@@ -8,7 +8,8 @@
 #   make clean    - Stop and remove containers
 
 .PHONY: setup build run stop clean attack-injection attack-dos attack-fuzzing attack-all logs help \
-        generate-data train-model train
+        generate-data train-model train \
+        benchmark benchmark-quick benchmark-report benchmark-test
 
 # Default target
 help:
@@ -30,6 +31,12 @@ help:
 	@echo "  logs            - View IPS gateway logs"
 	@echo "  stats           - Show container stats"
 	@echo "  candump         - Monitor vcan1 (safe side)"
+	@echo ""
+	@echo "Benchmark targets:"
+	@echo "  benchmark       - Run all 4 scenarios (~10 min, requires running testbed)"
+	@echo "  benchmark-quick - Same but 30s per scenario (~5 min)"
+	@echo "  benchmark-report - Print comparison table from latest run"
+	@echo "  benchmark-test  - Run unit tests for analysis scripts"
 
 # Host setup
 setup:
@@ -134,6 +141,30 @@ train-model:
 train: generate-data train-model
 	@echo "Training complete. Restart ips-gateway to activate ML detection:"
 	@echo "  make stop && make run"
+
+# Benchmarking
+benchmark:
+	@echo "Running CAN IPS benchmark (4 scenarios, ~10 min)..."
+	@echo "Prerequisites: make setup && make build"
+	@echo "  ECU simulator must be running: docker start can-ecu-simulator"
+	python3 analysis/scripts/benchmark.py --duration 60
+
+benchmark-quick:
+	@echo "Quick benchmark (30s per scenario, ~5 min)..."
+	python3 analysis/scripts/benchmark.py --duration 30
+
+benchmark-report:
+	@LATEST=$$(ls -td logs/benchmark/*/  2>/dev/null | head -1); \
+	if [ -z "$$LATEST" ]; then \
+		echo "No benchmark results found. Run: make benchmark"; exit 1; \
+	fi; \
+	echo "Generating report for $$LATEST ..."; \
+	python3 analysis/scripts/benchmark_report.py "$$LATEST" \
+		--output "$${LATEST}report.md" && cat "$${LATEST}report.md"
+
+benchmark-test:
+	pytest tests/test_log_parser.py tests/test_latency_analyzer.py \
+		tests/test_benchmark_report.py -v
 
 # Legacy compatibility
 registry=gitlab.cs.pub.ro:5050/reaact/automotive-comm-setup
