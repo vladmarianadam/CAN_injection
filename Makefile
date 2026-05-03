@@ -165,16 +165,3 @@ benchmark-report:
 benchmark-test:
 	pytest tests/test_log_parser.py tests/test_latency_analyzer.py \
 		tests/test_benchmark_report.py -v
-
-# Legacy compatibility
-registry=gitlab.cs.pub.ro:5050/reaact/automotive-comm-setup
-eth_image="${registry}/eth"
-can_image="${registry}/can"
-
-build-legacy:
-	docker image build -f eth.Dockerfile -t ${eth_image} .
-	docker image build -f can.Dockerfile -t ${can_image} .
-
-push-legacy:
-	docker push ${eth_image}
-	docker push ${can_image}

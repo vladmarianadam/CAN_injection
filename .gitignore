@@ -4,5 +4,9 @@
 .vscode/
 plan.md
 venv/
-logs/can_traffic.csv
+logs/*.csv
+logs/*.json
+logs/*.log
+logs/benchmark/
 ips_gateway/detectors/__pycache__/*
+.pytest_cache/

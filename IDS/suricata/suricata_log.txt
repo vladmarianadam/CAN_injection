@@ -1,7 +1,0 @@
-i: suricata: This is Suricata version 7.0.10 RELEASE running in SYSTEM mode
-W: ioctl: lo: failed to set SIOCETHTOOL ioctl: Operation not supported
-W: af-packet: lo: AF_PACKET tpacket-v3 is recommended for non-inline operation
-i: threads: Threads created -> W: 28 FM: 1 FR: 1   Engine started.
-i: suricata: Signal Received.  Stopping engine.
-i: device: lo: packets: 33220, drops: 33052 (99.49%), invalid chksum: 0
-W: ioctl: lo: failed to set SIOCETHTOOL ioctl: Operation not supported
