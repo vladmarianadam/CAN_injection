@@ -15,7 +15,7 @@ Complete guide to set up, run, test, and monitor the CAN bus Intrusion Preventio
 7. [Launch Attacks](#7-launch-attacks)
 8. [Monitor CAN Bus Traffic](#8-monitor-can-bus-traffic)
 9. [Collect and Export Data](#9-collect-and-export-data)
-10. [Run Automated Experiments](#10-run-automated-experiments)
+10. [Run Benchmarks](#10-run-benchmarks)
 11. [Train ML Models (Optional)](#11-train-ml-models-optional)
 12. [Run in IDS Mode (Alert-Only)](#12-run-in-ids-mode-alert-only)
 13. [Run Without Docker (Local)](#13-run-without-docker-local)
@@ -94,8 +94,7 @@ Both should show `state UNKNOWN` (normal for virtual interfaces) and `UP`.
 
 ```bash
 # Terminal 1: listen on safe side
-candump vcan1 &
-
+candump vcan1 
 # Terminal 2: send on unsafe side
 cansend vcan0 123#AABBCCDD
 ```
@@ -441,124 +440,88 @@ docker exec can-data-collector python metrics_exporter.py \
 
 ---
 
-## 10. Run Automated Experiments
+## 10. Run Benchmarks
 
-For systematic evaluation with multiple trials per attack type.
+Systematically compares latency, throughput, CPU/memory, and ML false-positive rate across four gateway configurations.
 
-### Run experiments from host
+### Scenarios
+
+| Scenario | Gateway mode | Description |
+|----------|-------------|-------------|
+| `no_gateway` | none | Baseline — raw ECU traffic, no inspection |
+| `ids_no_ml` | IDS, no ML | Alert-only, rule+stat detection |
+| `ips_no_ml` | IPS, no ML | Block attacks, rule+stat detection |
+| `ips_ml` | IPS + ML | Block attacks, full 3-stage detection |
+
+### Run
 
 ```bash
-# Single attack type, 5 trials
-python analysis/scripts/run_experiment.py \
-    --attack injection \
-    --trials 5 \
-    --attack-duration 10
+# Prerequisites: testbed built and ECU simulator running
+make setup && make build
+docker start can-ecu-simulator
 
-# All attack types, 30 trials each (full experiment)
-python analysis/scripts/run_experiment.py \
-    --attack all \
-    --trials 30 \
-    --attack-duration 10
+# Fix log ownership if you previously ran sudo make train
+sudo chown -R $USER:$USER logs/
 
-# Custom baseline and cooldown
-python analysis/scripts/run_experiment.py \
-    --attack dos \
-    --trials 10 \
-    --attack-duration 5 \
-    --baseline-duration 20 \
-    --cooldown 5
+# Full benchmark (~10 min, 60s per scenario)
+make benchmark
+
+# Quick benchmark (~5 min, 30s per scenario)
+make benchmark-quick
+
+# Single scenario
+python3 analysis/scripts/benchmark.py --scenario ids_no_ml --duration 30
 ```
 
-### What each trial does
-
-1. **Baseline phase** (15s default): Normal ECU traffic is collected
-2. **Attack phase** (configurable): The selected attack runs
-3. **Observation phase** (10s): Post-attack traffic is recorded
-4. **Metadata saved**: Timestamps and results written to `logs/trials/`
-
-### Analyze experiment results
+### View results
 
 ```bash
-# Generate statistical analysis report
-python analysis/scripts/statistical_tests.py --logs-dir logs/trials
+# Generate and print comparison table from latest run
+make benchmark-report
+```
 
-# Save report to file
-python analysis/scripts/statistical_tests.py \
-    --logs-dir logs/trials \
-    --output logs/analysis_report.txt
+Results are saved to `logs/benchmark/<run_id>/` with per-scenario traffic CSVs, gateway logs, resource samples (`resources.json`), computed metrics (`results.json`), and a final `report.md`.
+
+### Run unit tests for analysis scripts
+
+```bash
+make benchmark-test
 ```
 
 ---
 
 ## 11. Train ML Models (Optional)
 
-The IPS starts with rule-based and statistical detection. ML detection (Stage 3) requires training a model first.
+The IPS starts with rule-based and statistical detection. ML detection (Stage 3) requires a trained LSTM Autoencoder model.
 
-### Step A: Collect normal traffic
-
-```bash
-# Ensure testbed is running without attacks
-# Collect 5 minutes of clean traffic
-docker exec can-data-collector python collector.py \
-    --interfaces vcan0 \
-    --output /app/logs/normal_traffic.csv \
-    --duration 300
-```
-
-### Step B: Collect attack traffic
+### Train with one command
 
 ```bash
-# Run attacks while collecting
-docker exec can-data-collector python collector.py \
-    --interfaces vcan0 \
-    --output /app/logs/attack_traffic.csv \
-    --duration 60 &
-
-# Wait a moment, then launch attacks
-sleep 5
-docker exec can-attack-generator python attack_runner.py \
-    --attack all --duration 8 --interface vcan0
+sudo make train
 ```
 
-### Step C: Train LSTM Autoencoder (unsupervised)
+This runs two steps automatically:
+1. **`make generate-data`** — generates 120s of synthetic normal CAN traffic to `logs/normal_traffic.csv` (no hardware needed)
+2. **`make train-model`** — trains the LSTM Autoencoder inside a Docker container and exports the model to `ips_gateway/models/trained/lstm_ae.onnx`
+
+Training takes a few minutes on CPU. The model file is mounted into the gateway container at startup.
+
+### After training
+
+Restart the gateway to activate ML detection:
 
 ```bash
-pip install torch pandas numpy
-
-python ips_gateway/models/train_lstm_ae.py \
-    --input logs/normal_traffic.csv \
-    --output ips_gateway/models/trained/lstm_ae.onnx \
-    --epochs 50 \
-    --window 20
+make stop && make run
 ```
 
-### Step D: Train Random Forest (supervised)
+The gateway will automatically load the ONNX model on startup and enable Stage 3 detection.
+
+### Fix log ownership after sudo
+
+`sudo make train` writes to `logs/` as root. If subsequent commands fail with permission errors:
 
 ```bash
-pip install scikit-learn skl2onnx pandas numpy
-
-python ips_gateway/models/train_random_forest.py \
-    --normal logs/normal_traffic.csv \
-    --attack logs/attack_traffic.csv \
-    --output ips_gateway/models/trained/rf_model.onnx
-```
-
-### Step E: Enable ML detection
-
-Edit `docker-compose.yml` and remove the `--no-ml` flag from the ips-gateway command:
-
-```yaml
-command: >
-  python gateway.py
-  --mode ips
-  --unsafe-interface vcan0
-  --safe-interface vcan1
-```
-
-Then restart:
-
-```bash
-docker-compose restart ips-gateway
+sudo chown -R $USER:$USER logs/
 ```
 
 ---
@@ -658,7 +621,7 @@ sudo ip link del vcan1
 ### Clean up log files manually
 
 ```bash
-rm -rf logs/*.csv logs/*.json logs/*.log logs/trials/
+rm -rf logs/*.csv logs/*.json logs/*.log logs/benchmark/
 ```
 
 ---
