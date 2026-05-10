@@ -29,6 +29,17 @@ from common.config import CANConfig
 logger = logging.getLogger(__name__)
 
 
+NORMALIZED_CLIP = 10.0
+
+
+def _normalize_and_mask(features: np.ndarray, mean: np.ndarray, std: np.ndarray,
+                        active: np.ndarray, clip: float = NORMALIZED_CLIP) -> np.ndarray:
+    """Normalize, drop inactive features, clip to bounded range."""
+    z = (features - mean) / (std + 1e-8)
+    z = z[active]
+    return np.clip(z, -clip, clip).astype(np.float32)
+
+
 class MLDetector(BaseDetector):
     """Stage 3: ML-based anomaly detection using ONNX Runtime.
 
@@ -83,13 +94,21 @@ class MLDetector(BaseDetector):
             self.mean = params['mean']
             self.std = params['std']
             self.threshold = float(params['threshold'])
-            logger.info(f"Loaded normalization params, threshold={self.threshold}")
+            if 'active_features' in params.files:
+                self.active = params['active_features'].astype(bool)
+            else:
+                # Backwards compat: old params files implicitly use all features
+                self.active = np.ones(CANFeatureExtractor.FEATURE_DIM, dtype=bool)
+            logger.info(
+                f"Loaded params: threshold={self.threshold} "
+                f"active_features={int(self.active.sum())}/{len(self.active)}"
+            )
         else:
-            # Use defaults if no params file
             logger.warning("No normalization params found, using defaults")
             self.mean = np.zeros(CANFeatureExtractor.FEATURE_DIM)
             self.std = np.ones(CANFeatureExtractor.FEATURE_DIM)
             self.threshold = config.anomaly_threshold
+            self.active = np.ones(CANFeatureExtractor.FEATURE_DIM, dtype=bool)
 
     def check(self, msg: can.Message) -> DetectionResult:
         """Check message using ML model.
@@ -117,7 +136,7 @@ class MLDetector(BaseDetector):
             return DetectionResult(detector_name=self._name)
 
         # Normalize and accumulate into the rolling window
-        features_norm = (features - self.mean) / (self.std + 1e-8)
+        features_norm = _normalize_and_mask(features, self.mean, self.std, self.active)
         self.feature_history.append(features_norm)
 
         # Wait until we have a full window before running inference

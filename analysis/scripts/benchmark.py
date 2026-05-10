@@ -33,8 +33,10 @@ from log_parser import parse_gateway_log
 PROJECT_DIR    = Path(__file__).parent.parent.parent.resolve()
 GATEWAY_IMAGE  = "can-ips/ips-gateway:latest"
 COLLECTOR_IMAGE = "can-ips/data-collector:latest"
+ATTACK_GEN     = "can-attack-generator"
 BENCH_GW       = "can-ips-bench-gw"
 WARMUP_S       = 15   # statistical detector learning phase
+ATTACK_DELAY_S = 5    # delay after collection start before launching attacks
 
 SCENARIOS = {
     "no_gateway": {"mode": None,  "no_ml": True},
@@ -97,6 +99,32 @@ def _collect_traffic(run_id: str, scenario: str, duration: int):
     ])
 
 
+def _run_attacks(run_id: str, scenario: str, per_attack_s: int = 5):
+    """Run all 6 attacks sequentially via attack_runner inside the
+    can-attack-generator container. JSON results land in
+    logs/benchmark/<run_id>/<scenario>/attacks/ on the host.
+
+    Caller is responsible for sleeping `ATTACK_DELAY_S` before invoking, so
+    the gateway has fresh-normal-traffic context before attacks start.
+    """
+    log_dir_in_container = f"/app/logs/benchmark/{run_id}/{scenario}/attacks"
+    cmd = [
+        "docker", "exec", ATTACK_GEN,
+        "python", "attack_runner.py",
+        "--attack", "all",
+        "--duration", str(per_attack_s),
+        "--interface", "vcan0",
+        "--log-dir", log_dir_in_container,
+    ]
+    print("  $", " ".join(cmd))
+    # Don't fail the scenario if attacks error — log and continue.
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        print(f"  ! attack-runner exit {r.returncode}: {r.stderr[-300:]}")
+    else:
+        print(f"  attacks complete ({per_attack_s}s × 6)")
+
+
 def _poll_resources(duration: int, interval: float = 2.0) -> list:
     """Poll docker stats for BENCH_GW every `interval` seconds."""
     samples = []
@@ -147,7 +175,8 @@ def _summarize_resources(samples: list) -> dict:
 # ── Scenario runner ─────────────────────────────────────────────────────────
 
 def run_scenario(run_id: str, scenario_name: str, config: dict,
-                 run_dir: Path, duration: int) -> dict:
+                 run_dir: Path, duration: int,
+                 with_attacks: bool = False) -> dict:
     print(f"\n{'='*60}")
     print(f"Scenario: {scenario_name}")
     print(f"{'='*60}")
@@ -164,7 +193,7 @@ def run_scenario(run_id: str, scenario_name: str, config: dict,
         print(f"  Warming up {WARMUP_S}s (statistical detector learning)...")
         time.sleep(WARMUP_S)
 
-    # Parallel: collect traffic + poll docker stats
+    # Parallel: collect traffic + poll docker stats (+ run attacks if requested)
     print(f"  Collecting {duration}s of data...")
     resource_samples: list = []
     lock = threading.Lock()
@@ -174,17 +203,30 @@ def run_scenario(run_id: str, scenario_name: str, config: dict,
         with lock:
             resource_samples.extend(s)
 
+    def _attack_worker():
+        # Wait so attacks fall inside the collection window AND after a few
+        # seconds of normal traffic (helps stats detector calibrate).
+        time.sleep(ATTACK_DELAY_S)
+        _run_attacks(run_id, scenario_name)
+
     t_traffic  = threading.Thread(
         target=_collect_traffic, args=(run_id, scenario_name, duration))
     t_resources = threading.Thread(target=_res_worker)
+    t_attacks   = threading.Thread(target=_attack_worker)
+
+    run_attacks_here = with_attacks and scenario_name == "ips_ml"
 
     t_traffic.start()
     if mode is not None:
         t_resources.start()
+    if run_attacks_here:
+        t_attacks.start()
 
     t_traffic.join()
     if mode is not None:
         t_resources.join()
+    if run_attacks_here:
+        t_attacks.join()
 
     # Capture gateway logs then stop
     gateway_log = ""
@@ -200,7 +242,15 @@ def run_scenario(run_id: str, scenario_name: str, config: dict,
 
     # Compute all metrics
     traffic_csv = scenario_dir / "traffic.csv"
-    latency_stats  = compute_latency(str(traffic_csv)) if traffic_csv.exists() else {}
+    if traffic_csv.exists():
+        latency_stats = compute_latency(str(traffic_csv), return_raw=True)
+        # Persist raw latencies for the CDF plot, then drop them from the
+        # summary dict so results.json stays small.
+        raw = latency_stats.pop("raw_latencies_ms", None)
+        if raw is not None:
+            (scenario_dir / "latencies_ms.json").write_text(json.dumps(raw))
+    else:
+        latency_stats = {}
     log_stats      = parse_gateway_log(gateway_log)
     resource_stats = _summarize_resources(resource_samples)
 
@@ -227,6 +277,10 @@ def main():
     parser.add_argument("--scenario", "-s", choices=list(SCENARIOS.keys()),
                         default=None,
                         help="Run only one scenario (default: all four)")
+    parser.add_argument("--with-attacks", action="store_true",
+                        help="During the ips_ml scenario, launch all 6 attacks "
+                             "sequentially via attack_runner. Required for "
+                             "detection_metrics output to be meaningful.")
     args = parser.parse_args()
 
     run_id  = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -241,7 +295,8 @@ def main():
 
     all_results = []
     for name, cfg in to_run.items():
-        result = run_scenario(run_id, name, cfg, run_dir, args.duration)
+        result = run_scenario(run_id, name, cfg, run_dir, args.duration,
+                              with_attacks=args.with_attacks)
         all_results.append(result)
 
     (run_dir / "all_results.json").write_text(json.dumps(all_results, indent=2))

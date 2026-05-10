@@ -19,9 +19,8 @@ from pathlib import Path
 from common.can_id_sheet import CANFrame, Frequency
 
 
-def _payload(frame_id: int) -> str:
-    """Generate a realistic-looking 8-byte payload for a given CAN ID."""
-    base = int(time.time() * 10) & 0xFF
+def _payload(frame_id: int, ts: float) -> str:
+    base = int(ts * 10) & 0xFF
     data = bytes([
         (frame_id >> 8) & 0xFF,
         frame_id & 0xFF,
@@ -75,7 +74,7 @@ def generate(duration_s: float, output_path: str, jitter_sigma_s: float = 0.001)
         writer = csv.writer(f)
         writer.writerow(['timestamp', 'arbitration_id', 'data_hex'])
         for ts, frame in events:
-            writer.writerow([f'{ts:.6f}', hex(frame.value), _payload(frame.value)])
+            writer.writerow([f'{ts:.6f}', hex(frame.value), _payload(frame.value, ts)])
 
     print(f"Saved to {output_path}")
 

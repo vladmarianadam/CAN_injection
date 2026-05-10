@@ -8,8 +8,9 @@
 #   make clean    - Stop and remove containers
 
 .PHONY: setup build run stop clean attack-injection attack-dos attack-fuzzing attack-all logs help \
-        generate-data train-model train \
-        benchmark benchmark-quick benchmark-report benchmark-test
+        generate-data build-trainer train-model train capture-data train-synthetic \
+        benchmark benchmark-quick benchmark-report benchmark-test \
+        benchmark-metrics benchmark-plots benchmark-full
 
 # Default target
 help:
@@ -120,38 +121,54 @@ candump-unsafe:
 # ML model training
 generate-data:
 	@echo "Generating synthetic normal CAN traffic for training..."
-	python3 analysis/scripts/generate_training_data.py \
+	venv/bin/python3 analysis/scripts/generate_training_data.py \
 		--duration 120 \
 		--output logs/normal_traffic.csv
 
-train-model:
-	@echo "Training LSTM Autoencoder (this may take a few minutes)..."
+capture-data:
+	@echo "Capturing live CAN traffic from vcan0 (5 minutes)..."
+	@echo "Make sure the testbed is running: make run"
+	venv/bin/python3 analysis/scripts/capture_normal_traffic.py \
+		--interface vcan0 \
+		--duration 300 \
+		--output logs/normal_traffic.csv
+
+build-trainer:
+	@echo "Building trainer image..."
+	docker build -t can-ips/trainer -f ips_gateway/models/Dockerfile.train ips_gateway/
+
+train-model: build-trainer
+	@echo "Training LSTM Autoencoder..."
 	docker run --rm \
 		-v "$(CURDIR)/logs:/logs" \
 		-v "$(CURDIR)/ips_gateway:/app" \
 		-v "$(CURDIR)/common:/app/common" \
-		python:3.11-slim \
-		bash -c "pip install torch numpy pandas onnxruntime onnxscript --quiet && \
-		         python /app/models/train_lstm_ae.py \
-		           --input /logs/normal_traffic.csv \
-		           --output /app/models/trained/lstm_ae.onnx \
-		           --epochs 50 --window 20"
+		can-ips/trainer \
+		--input /logs/normal_traffic.csv \
+		--output /app/models/trained/lstm_ae.onnx \
+		--epochs 50 --window 20
 	@echo "Model saved to ips_gateway/models/trained/lstm_ae.onnx"
 
-train: generate-data train-model
+# Real-traffic training (default)
+train: capture-data train-model
 	@echo "Training complete. Restart ips-gateway to activate ML detection:"
 	@echo "  make stop && make run"
+
+# Synthetic-data training (fast dev/CI fallback)
+train-synthetic: generate-data train-model
+	@echo "Synthetic training complete (use 'make train' for real-traffic)."
 
 # Benchmarking
 benchmark:
 	@echo "Running CAN IPS benchmark (4 scenarios, ~10 min)..."
-	@echo "Prerequisites: make setup && make build"
-	@echo "  ECU simulator must be running: docker start can-ecu-simulator"
-	python3 analysis/scripts/benchmark.py --duration 60
+	@echo "Prerequisites: make setup && make build && make run"
+	@echo "  ECU simulator + attack-generator containers must be up."
+	venv/bin/python3 analysis/scripts/benchmark.py --duration 60 --with-attacks
 
 benchmark-quick:
 	@echo "Quick benchmark (30s per scenario, ~5 min)..."
-	python3 analysis/scripts/benchmark.py --duration 30
+	@echo "Note: 30s may be too short for all 6 attacks; use 'make benchmark' for full run."
+	venv/bin/python3 analysis/scripts/benchmark.py --duration 30 --with-attacks
 
 benchmark-report:
 	@LATEST=$$(ls -td logs/benchmark/*/  2>/dev/null | head -1); \
@@ -159,9 +176,25 @@ benchmark-report:
 		echo "No benchmark results found. Run: make benchmark"; exit 1; \
 	fi; \
 	echo "Generating report for $$LATEST ..."; \
-	python3 analysis/scripts/benchmark_report.py "$$LATEST" \
+	venv/bin/python3 analysis/scripts/benchmark_report.py "$$LATEST" \
 		--output "$${LATEST}report.md" && cat "$${LATEST}report.md"
 
 benchmark-test:
 	pytest tests/test_log_parser.py tests/test_latency_analyzer.py \
 		tests/test_benchmark_report.py -v
+
+benchmark-metrics:
+	@LATEST=$$(ls -td logs/benchmark/*/  2>/dev/null | head -1); \
+	if [ -z "$$LATEST" ]; then echo "No benchmark runs found"; exit 1; fi; \
+	venv/bin/python3 analysis/scripts/detection_metrics.py \
+		--gateway-log "$$LATEST/ips_ml/gateway.log" \
+		--attacks-dir "$$LATEST/ips_ml/attacks" \
+		--output "$$LATEST/detection_metrics.json"
+
+benchmark-plots:
+	@LATEST=$$(ls -td logs/benchmark/*/  2>/dev/null | head -1); \
+	if [ -z "$$LATEST" ]; then echo "No benchmark runs found"; exit 1; fi; \
+	venv/bin/python3 analysis/scripts/plot_results.py "$$LATEST"
+
+benchmark-full: benchmark benchmark-metrics benchmark-plots benchmark-report
+	@echo "Full benchmark + metrics + plots + report complete."

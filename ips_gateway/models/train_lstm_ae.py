@@ -148,69 +148,109 @@ def prepare_data(csv_path: str, window_size: int = 20) -> np.ndarray:
     return np.array(sequences, dtype=np.float32)
 
 
-def train(X_train: np.ndarray, epochs: int = 50,
-          batch_size: int = 64, lr: float = 0.001) -> tuple:
-    """Train the autoencoder.
+STD_FLOOR = 1e-2
+STD_DEAD_THRESHOLD = 1e-3
+
+
+def compute_normalization(X: np.ndarray) -> tuple:
+    """Compute mean, std, and active-feature mask.
+
+    Features with std below STD_DEAD_THRESHOLD are flagged inactive (will be
+    dropped). Surviving features have their std clamped to STD_FLOOR so that
+    minor distribution shifts at inference cannot blow up.
 
     Args:
-        X_train: Training data
-        epochs: Number of training epochs
-        batch_size: Batch size
-        lr: Learning rate
+        X: shape (N, window_size, FEATURE_DIM)
 
     Returns:
-        Tuple of (model, mean, std, threshold)
+        (mean, std, active) — mean and std are shape (FEATURE_DIM,); active
+        is a boolean mask of shape (FEATURE_DIM,).
+    """
+    mean = X.mean(axis=(0, 1))
+    raw_std = X.std(axis=(0, 1))
+    active = raw_std >= STD_DEAD_THRESHOLD
+    std = np.maximum(raw_std, STD_FLOOR).astype(np.float32)
+    logger.info(
+        f"Active features: {int(active.sum())}/{len(active)} "
+        f"(dropped indices: {np.where(~active)[0].tolist()})"
+    )
+    return mean.astype(np.float32), std, active
+
+
+VAL_FPR_GUARDRAIL = 0.10  # abort export if validation FPR exceeds this
+
+
+def apply_active_mask(X: np.ndarray, active: np.ndarray) -> np.ndarray:
+    """Drop inactive feature columns from X.
+
+    Args:
+        X: shape (N, window_size, FEATURE_DIM)
+        active: boolean mask of shape (FEATURE_DIM,)
+
+    Returns:
+        X with shape (N, window_size, active.sum())
+    """
+    return X[..., active]
+
+
+def calibrate_threshold(val_errors: np.ndarray) -> tuple:
+    """Pick threshold = 99th percentile of validation reconstruction errors.
+
+    Returns:
+        (threshold, fpr) where fpr is the fraction of validation errors that
+        exceed the threshold.
+    """
+    threshold = float(np.percentile(val_errors, 99))
+    fpr = float(np.mean(val_errors > threshold))
+    return threshold, fpr
+
+
+def reconstruction_errors(model, X: np.ndarray, device) -> np.ndarray:
+    """Compute per-sequence MSE between input and reconstruction."""
+    model.eval()
+    with torch.no_grad():
+        t = torch.FloatTensor(X).to(device)
+        out = model(t)
+        err = ((t - out) ** 2).mean(dim=(1, 2)).cpu().numpy()
+    return err
+
+
+def train(X_train: np.ndarray, X_val: np.ndarray,
+          epochs: int = 50, batch_size: int = 64, lr: float = 0.001):
+    """Train the autoencoder on already-normalized data.
+
+    Returns:
+        (model, val_errors)  — model on CPU, errors per validation sequence
     """
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     logger.info(f"Training on {device}")
 
-    # Normalize
-    mean = X_train.mean(axis=(0, 1))
-    std = X_train.std(axis=(0, 1)) + 1e-8
-    X_norm = (X_train - mean) / std
-
-    dataset = TensorDataset(torch.FloatTensor(X_norm))
+    dataset = TensorDataset(torch.FloatTensor(X_train))
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
 
     model = LSTMAutoencoder(
-        input_dim=X_train.shape[2],
-        hidden_dim=32,
-        latent_dim=16
+        input_dim=X_train.shape[2], hidden_dim=32, latent_dim=16
     ).to(device)
-
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     criterion = nn.MSELoss()
 
-    # Training loop
     for epoch in range(epochs):
         model.train()
-        total_loss = 0
+        total_loss = 0.0
         for (batch,) in loader:
             batch = batch.to(device)
             output = model(batch)
             loss = criterion(output, batch)
-
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
-
             total_loss += loss.item()
-
-        avg_loss = total_loss / len(loader)
+        avg_loss = total_loss / max(1, len(loader))
         if (epoch + 1) % 10 == 0:
             logger.info(f"Epoch {epoch+1}/{epochs}, Loss: {avg_loss:.6f}")
 
-    # Calculate threshold on training data
-    model.eval()
-    with torch.no_grad():
-        all_data = torch.FloatTensor(X_norm).to(device)
-        reconstructed = model(all_data)
-        errors = ((all_data - reconstructed) ** 2).mean(dim=(1, 2)).cpu().numpy()
-
-    threshold = float(np.percentile(errors, 95))
-    logger.info(f"Anomaly threshold (95th percentile): {threshold:.6f}")
-
-    return model.cpu(), mean, std, threshold
+    val_errors = reconstruction_errors(model, X_val, device)
+    return model.cpu(), val_errors
 
 
 def export_onnx(model: nn.Module, output_path: str,
@@ -279,33 +319,48 @@ def main():
     logger.info(f"Dataset: {X.shape[0]} sequences, "
                f"seq_len={X.shape[1]}, features={X.shape[2]}")
 
-    # Train/validation split (80/20, temporal)
-    split = int(len(X) * 0.8)
-    X_train = X[:split]
-    X_val = X[split:]
-    logger.info(f"Train: {len(X_train)}, Validation: {len(X_val)}")
+    # Temporal split: 80% train / 10% val / 10% test (test is reserved future use)
+    n = len(X)
+    n_train = int(n * 0.8)
+    n_val = int(n * 0.1)
+    X_train_raw = X[:n_train]
+    X_val_raw = X[n_train:n_train + n_val]
+    logger.info(f"Train: {len(X_train_raw)}, Val: {len(X_val_raw)}")
 
-    # Train model
-    logger.info("Training LSTM Autoencoder...")
-    model, mean, std, threshold = train(
-        X_train,
-        epochs=args.epochs,
-        batch_size=args.batch_size
+    # Normalize — drop dead features, floor std
+    mean, std, active = compute_normalization(X_train_raw)
+    X_train_n = (apply_active_mask(X_train_raw, active) - mean[active]) / std[active]
+    X_val_n   = (apply_active_mask(X_val_raw,   active) - mean[active]) / std[active]
+
+    logger.info(f"Training LSTM Autoencoder on {X_train_n.shape[2]} features...")
+    model, val_errors = train(
+        X_train_n, X_val_n,
+        epochs=args.epochs, batch_size=args.batch_size,
     )
 
-    # Create output directory
+    threshold, val_fpr = calibrate_threshold(val_errors)
+    logger.info(
+        f"Validation: mean_err={val_errors.mean():.4f} "
+        f"std_err={val_errors.std():.4f} threshold={threshold:.4f} fpr={val_fpr:.4f}"
+    )
+    if val_fpr > VAL_FPR_GUARDRAIL:
+        logger.error(
+            f"Refusing to export: validation FPR {val_fpr:.2%} > "
+            f"{VAL_FPR_GUARDRAIL:.0%}. Re-train with more or cleaner data."
+        )
+        sys.exit(2)
+
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Export to ONNX
     logger.info("Exporting to ONNX...")
-    export_onnx(model, str(output_path), X.shape[2], args.window)
+    export_onnx(model, str(output_path),
+                input_dim=int(active.sum()), window_size=args.window)
 
-    # Save normalization parameters
-    params_path = str(output_path).replace('.onnx', '_params.npz')
-    np.savez(params_path, mean=mean, std=std, threshold=threshold)
+    params_path = str(output_path).replace(".onnx", "_params.npz")
+    np.savez(params_path,
+             mean=mean, std=std, threshold=threshold, active_features=active)
     logger.info(f"Parameters saved to {params_path}")
-
     logger.info("Training complete!")
 
 

@@ -1,0 +1,14 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Pre-install all training deps so subsequent `docker run` is fast
+RUN pip install --no-cache-dir \
+        torch==2.* \
+        numpy \
+        pandas \
+        onnxruntime \
+        onnxscript
+
+# Source is mounted at runtime under /app
+ENTRYPOINT ["python", "/app/models/train_lstm_ae.py"]

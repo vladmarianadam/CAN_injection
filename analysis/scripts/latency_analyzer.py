@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 
 
-def compute_latency(traffic_csv: str, max_window_s: float = 0.5) -> dict:
+def compute_latency(traffic_csv: str, max_window_s: float = 0.5,
+                    return_raw: bool = False) -> dict:
     """Match vcan0 frames to vcan1 frames and compute forwarding latency.
 
     Frames are matched by (arbitration_id, data_hex). ECU payloads contain
@@ -18,6 +19,10 @@ def compute_latency(traffic_csv: str, max_window_s: float = 0.5) -> dict:
         traffic_csv:   Path to combined CSV (columns: timestamp, interface,
                        arbitration_id, data_hex, dlc, hw_timestamp).
         max_window_s:  Maximum vcan0→vcan1 gap to consider a valid match.
+        return_raw:    If True, include 'raw_latencies_ms' (list) in result.
+                       Used by callers that need the full distribution
+                       (e.g. CDF plotting). Default False keeps result.json
+                       small.
 
     Returns:
         dict with throughput, forward_rate, match_rate, and latency
@@ -85,5 +90,7 @@ def compute_latency(traffic_csv: str, max_window_s: float = 0.5) -> dict:
             'latency_p99_ms':    float(np.percentile(arr, 99)),
             'latency_std_ms':    float(np.std(arr)),
         })
+        if return_raw:
+            result['raw_latencies_ms'] = latencies
 
     return result

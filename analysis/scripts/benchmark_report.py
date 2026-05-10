@@ -26,6 +26,50 @@ def _fmt(val, spec=".2f", na="N/A"):
     return na if val is None else format(val, spec)
 
 
+def _detection_table(run_dir: Path) -> str:
+    metrics_path = run_dir / "detection_metrics.json"
+    if not metrics_path.exists():
+        return ""
+    metrics = json.loads(metrics_path.read_text())
+    attacks = [a for a in metrics if not a.startswith("_")]
+    if not attacks:
+        return ""
+
+    lines = ["", "## Detection Performance", "",
+             "| Attack | Rules (P/R/F1) | Stats (P/R/F1) | ML (P/R/F1) |",
+             "|---|---|---|---|"]
+    for atk in attacks:
+        cells = [atk]
+        for d in ("rules", "stats", "ml"):
+            m = metrics[atk][d]
+            p, r, f1 = m.get("precision"), m.get("recall"), m.get("f1")
+            cells.append(
+                f"{(p or 0):.2f} / {(r or 0):.2f} / {(f1 or 0):.2f}"
+            )
+        lines.append("| " + " | ".join(cells) + " |")
+
+    fp_row = ["**Global FP**", "", "", ""]
+    for i, d in enumerate(("rules", "stats", "ml")):
+        fp_row[i + 1] = str(metrics["_global"][d]["FP"])
+    lines.append("| " + " | ".join(fp_row) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def _figures_section(run_dir: Path) -> str:
+    fig_dir = run_dir / "figures"
+    if not fig_dir.exists():
+        return ""
+    pngs = sorted(fig_dir.glob("*.png"))
+    if not pngs:
+        return ""
+    lines = ["", "## Figures", ""]
+    for p in pngs:
+        rel = f"figures/{p.name}"
+        lines.append(f"![{p.stem}]({rel})")
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
 def generate_report(run_dir) -> str:
     run_dir = Path(run_dir)
     summary = run_dir / "all_results.json"
@@ -88,7 +132,10 @@ def generate_report(run_dir) -> str:
         "- **ML false positive rate** = ML_ANOMALY alerts / total frames received (normal traffic only).",
         "- **N/A** = metric not applicable for this scenario.",
     ]
-    return "\n".join(lines)
+    body = "\n".join(lines)
+    body += _detection_table(run_dir)
+    body += _figures_section(run_dir)
+    return body
 
 
 def main():
