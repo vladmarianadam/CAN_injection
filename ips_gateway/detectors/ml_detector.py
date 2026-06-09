@@ -8,6 +8,7 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
+import json
 import time
 import logging
 from pathlib import Path
@@ -110,6 +111,19 @@ class MLDetector(BaseDetector):
             self.threshold = config.anomaly_threshold
             self.active = np.ones(CANFeatureExtractor.FEATURE_DIM, dtype=bool)
 
+        # Optional per-inference error log (used by benchmark for ROC plots).
+        # Activated via ML_ERRORS_LOG env var pointing to a file path inside
+        # the container. Truncated at startup so each gateway run is fresh.
+        self.errors_log_path = os.environ.get("ML_ERRORS_LOG")
+        if self.errors_log_path:
+            try:
+                Path(self.errors_log_path).parent.mkdir(parents=True, exist_ok=True)
+                Path(self.errors_log_path).write_text("")
+                logger.info(f"ML errors will be logged to {self.errors_log_path}")
+            except Exception as e:
+                logger.warning(f"Cannot prepare ML errors log: {e}")
+                self.errors_log_path = None
+
     def check(self, msg: can.Message) -> DetectionResult:
         """Check message using ML model.
 
@@ -157,6 +171,19 @@ class MLDetector(BaseDetector):
 
             # Reconstruction error – high value means anomaly
             reconstruction_error = float(np.mean((input_data - output) ** 2))
+
+            if self.errors_log_path:
+                try:
+                    with open(self.errors_log_path, "a") as f:
+                        f.write(json.dumps({
+                            "ts": time.time(),
+                            "arb_id": arb_id,
+                            "error": reconstruction_error,
+                        }) + "\n")
+                except Exception as e:
+                    if not getattr(self, "_errlog_warned", False):
+                        logger.warning(f"ML error log write failed: {e}")
+                        self._errlog_warned = True
 
             if reconstruction_error > self.threshold:
                 self._alert_count += 1

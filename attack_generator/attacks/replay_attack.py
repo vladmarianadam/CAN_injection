@@ -101,7 +101,7 @@ class ReplayAttack(BaseAttack):
             start_time=start,
             end_time=time.time(),
             frames_injected=count,
-            injected_ids=unique_ids[:20],
+            injected_ids=unique_ids,
             description=f"Replayed {count} frames from "
                        f"{len(self.captured_messages)} captured, "
                        f"{len(unique_ids)} unique IDs"

@@ -56,7 +56,7 @@ class FuzzingAttack(BaseAttack):
             start_time=start,
             end_time=time.time(),
             frames_injected=count,
-            injected_ids=list(injected_ids)[:20],  # Sample of IDs used
+            injected_ids=sorted(injected_ids),
             description=f"Fuzzed {count} frames, "
                        f"{len(injected_ids)} unique IDs in range "
                        f"0x{self.id_min:03X}-0x{self.id_max:03X}"

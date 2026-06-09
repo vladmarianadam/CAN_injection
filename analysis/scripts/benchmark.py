@@ -62,7 +62,7 @@ def _stop_bench_gw():
     _silent(["docker", "rm",   BENCH_GW])
 
 
-def _start_gateway(mode: str, no_ml: bool):
+def _start_gateway(mode: str, no_ml: bool, ml_errors_log: str = None):
     cmd = [
         "docker", "run", "-d",
         "--name", BENCH_GW,
@@ -71,6 +71,10 @@ def _start_gateway(mode: str, no_ml: bool):
         "-v", f"{PROJECT_DIR}/common:/app/common:ro",
         "-v", f"{PROJECT_DIR}/logs:/app/logs",
         "-v", f"{PROJECT_DIR}/ips_gateway/models/trained:/app/models/trained:ro",
+    ]
+    if ml_errors_log:
+        cmd += ["-e", f"ML_ERRORS_LOG={ml_errors_log}"]
+    cmd += [
         GATEWAY_IMAGE,
         "python", "gateway.py",
         "--mode", mode,
@@ -189,7 +193,9 @@ def run_scenario(run_id: str, scenario_name: str, config: dict,
     mode = config["mode"]
     if mode is not None:
         print(f"  Starting gateway (mode={mode}, no_ml={config['no_ml']})...")
-        _start_gateway(mode, config["no_ml"])
+        ml_errors_log = (f"/app/logs/benchmark/{run_id}/{scenario_name}/ml_errors.jsonl"
+                         if not config["no_ml"] else None)
+        _start_gateway(mode, config["no_ml"], ml_errors_log=ml_errors_log)
         print(f"  Warming up {WARMUP_S}s (statistical detector learning)...")
         time.sleep(WARMUP_S)
 
@@ -283,6 +289,22 @@ def main():
                              "detection_metrics output to be meaningful.")
     args = parser.parse_args()
 
+    # Concurrent-gateway guard: the main testbed `can-ips-gateway` (started by
+    # `make run`) and our `can-ips-bench-gw` would both forward vcan0 → vcan1,
+    # inflating vcan1 throughput by 2×. Pause it for the benchmark, restore later.
+    def _is_running(name: str) -> bool:
+        r = subprocess.run(
+            ["docker", "inspect", "-f", "{{.State.Running}}", name],
+            capture_output=True, text=True,
+        )
+        return r.returncode == 0 and r.stdout.strip() == "true"
+
+    restore_main_gw = _is_running("can-ips-gateway")
+    if restore_main_gw:
+        print("Pausing can-ips-gateway to avoid double-forwarding on vcan1...")
+        subprocess.run(["docker", "stop", "can-ips-gateway"],
+                       capture_output=True)
+
     run_id  = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_dir = PROJECT_DIR / "logs" / "benchmark" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -294,14 +316,20 @@ def main():
               if args.scenario else SCENARIOS)
 
     all_results = []
-    for name, cfg in to_run.items():
-        result = run_scenario(run_id, name, cfg, run_dir, args.duration,
-                              with_attacks=args.with_attacks)
-        all_results.append(result)
+    try:
+        for name, cfg in to_run.items():
+            result = run_scenario(run_id, name, cfg, run_dir, args.duration,
+                                  with_attacks=args.with_attacks)
+            all_results.append(result)
 
-    (run_dir / "all_results.json").write_text(json.dumps(all_results, indent=2))
-    print(f"\nAll results → {run_dir / 'all_results.json'}")
-    print(f"Generate report:\n  python analysis/scripts/benchmark_report.py {run_dir}")
+        (run_dir / "all_results.json").write_text(json.dumps(all_results, indent=2))
+        print(f"\nAll results → {run_dir / 'all_results.json'}")
+        print(f"Generate report:\n  python analysis/scripts/benchmark_report.py {run_dir}")
+    finally:
+        if restore_main_gw:
+            print("Restarting can-ips-gateway...")
+            subprocess.run(["docker", "start", "can-ips-gateway"],
+                           capture_output=True)
 
 
 if __name__ == "__main__":

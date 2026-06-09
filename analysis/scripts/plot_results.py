@@ -101,37 +101,107 @@ def plot_fpr_per_detector(metrics: dict, run_dir: Path, fig_dir: Path):
 
 
 def plot_ml_roc(run_dir: Path, fig_dir: Path):
-    """ROC for ML detector, swept across thresholds.
+    """ROC for ML detector, labelled by attack-window membership.
 
-    Requires `ml_errors_normal.json` and `ml_errors_attack.json` written by
-    the benchmark for the ML scenario. If missing, skip silently.
+    Reads `<run>/ips_ml/ml_errors.jsonl` and the attack JSONs in
+    `<run>/ips_ml/attacks/`. Labels each error record as attack (1) if its
+    timestamp falls inside any attack window AND its arb_id is among that
+    attack's injected_ids, otherwise normal (0). Sweeps thresholds and plots
+    TPR vs FPR. Marks the deployed threshold on the curve.
     """
-    normal_path = run_dir / "ips_ml" / "ml_errors_normal.json"
-    attack_path = run_dir / "ips_ml" / "ml_errors_attack.json"
-    if not (normal_path.exists() and attack_path.exists()):
-        logger.info("ML error logs not found; skipping ROC plot.")
-        return
-    normal = np.array(json.loads(normal_path.read_text()))
-    attack = np.array(json.loads(attack_path.read_text()))
-    if len(normal) == 0 or len(attack) == 0:
+    errors_path = run_dir / "ips_ml" / "ml_errors.jsonl"
+    attacks_dir = run_dir / "ips_ml" / "attacks"
+
+    if not errors_path.exists():
+        logger.info(f"ML errors log not found at {errors_path}; skipping ROC plot.")
         return
 
-    thresholds = np.linspace(
-        min(normal.min(), attack.min()),
-        max(normal.max(), attack.max()),
-        200,
-    )
-    tpr = [(attack > t).mean() for t in thresholds]
-    fpr = [(normal > t).mean() for t in thresholds]
+    # Load attack windows for labelling.
+    attacks = []
+    if attacks_dir.exists():
+        for p in sorted(attacks_dir.glob("*.json")):
+            try:
+                data = json.loads(p.read_text())
+                attacks.append({
+                    "start": float(data["start_time"]),
+                    "end": float(data["end_time"]),
+                    "ids": {int(s, 16) for s in data.get("injected_ids", [])},
+                })
+            except Exception:
+                continue
+
+    errs = []
+    labels = []
+    with open(errors_path) as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            ts = rec["ts"]
+            arb_id = rec["arb_id"]
+            err = rec["error"]
+            is_attack = 0
+            for atk in attacks:
+                if atk["start"] <= ts <= atk["end"] and arb_id in atk["ids"]:
+                    is_attack = 1
+                    break
+            errs.append(err)
+            labels.append(is_attack)
+
+    errs = np.array(errs)
+    labels = np.array(labels)
+
+    if errs.size == 0 or labels.sum() == 0 or (labels == 0).sum() == 0:
+        logger.info("ROC plot needs both attack and benign samples; skipping.")
+        return
+
+    lo = float(errs.min())
+    hi = float(errs.max())
+    thresholds = np.linspace(lo, hi, 200)
+    tpr = np.array([
+        ((errs > t) & (labels == 1)).sum() / max(labels.sum(), 1)
+        for t in thresholds
+    ])
+    fpr = np.array([
+        ((errs > t) & (labels == 0)).sum() / max((labels == 0).sum(), 1)
+        for t in thresholds
+    ])
+
+    order = np.argsort(fpr)
+    # np.trapezoid (numpy>=2.0); fall back to np.trapz on older numpy.
+    _trapz = getattr(np, "trapezoid", None) or np.trapz
+    auc = float(_trapz(tpr[order], fpr[order]))
+
+    deployed_threshold = None
+    params_path = Path(__file__).resolve().parents[2] / "ips_gateway" / "models" / "trained" / "lstm_ae_params.npz"
+    if params_path.exists():
+        try:
+            deployed_threshold = float(np.load(params_path)["threshold"])
+        except Exception:
+            pass
 
     fig, ax = plt.subplots(figsize=(5, 5))
-    ax.plot(fpr, tpr, label="ML detector")
+    ax.plot(fpr, tpr, label=f"ML detector (AUC={auc:.3f})")
     ax.plot([0, 1], [0, 1], "k--", alpha=0.4, label="chance")
-    ax.set_xlabel("False Positive Rate"); ax.set_ylabel("True Positive Rate")
+    if deployed_threshold is not None:
+        idx = int(np.argmin(np.abs(thresholds - deployed_threshold)))
+        ax.scatter([fpr[idx]], [tpr[idx]], color="red", zorder=5,
+                   label=f"deployed (thr={deployed_threshold:.3f})")
+    ax.set_xlabel("False Positive Rate")
+    ax.set_ylabel("True Positive Rate")
     ax.set_title("ROC — ML anomaly detection")
-    ax.grid(True, alpha=0.3); ax.legend()
+    ax.set_xlim(-0.02, 1.02)
+    ax.set_ylim(-0.02, 1.02)
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="lower right")
     out = fig_dir / "roc_ml.png"
-    fig.tight_layout(); fig.savefig(out, dpi=150); plt.close(fig)
+    fig.tight_layout()
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
     logger.info(f"Wrote {out}")
 
 

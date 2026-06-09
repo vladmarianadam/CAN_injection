@@ -166,9 +166,8 @@ benchmark:
 	venv/bin/python3 analysis/scripts/benchmark.py --duration 60 --with-attacks
 
 benchmark-quick:
-	@echo "Quick benchmark (30s per scenario, ~5 min)..."
-	@echo "Note: 30s may be too short for all 6 attacks; use 'make benchmark' for full run."
-	venv/bin/python3 analysis/scripts/benchmark.py --duration 30 --with-attacks
+	@echo "Quick benchmark (60s per scenario, ~6 min, fits all 6 attacks)..."
+	venv/bin/python3 analysis/scripts/benchmark.py --duration 60 --with-attacks
 
 benchmark-report:
 	@LATEST=$$(ls -td logs/benchmark/*/  2>/dev/null | head -1); \

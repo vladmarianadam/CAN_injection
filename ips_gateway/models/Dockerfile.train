@@ -4,7 +4,9 @@ WORKDIR /app
 
 # Pre-install all training deps so subsequent `docker run` is fast
 RUN pip install --no-cache-dir \
-        torch==2.* \
+        --index-url https://download.pytorch.org/whl/cpu \
+        --extra-index-url https://pypi.org/simple \
+        torch \
         numpy \
         pandas \
         onnxruntime \

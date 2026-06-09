@@ -10,3 +10,11 @@ logs/*.log
 logs/benchmark/
 ips_gateway/detectors/__pycache__/*
 .pytest_cache/
+
+# Large experiment artifacts (regenerate via `make`/scripts in experiments/)
+experiments/long-capture/normal_traffic_*.csv
+experiments/long-capture/figures/
+
+# Accidental IDE/Finder copy paths
+*/trained\ copy/
+*/* copy/
